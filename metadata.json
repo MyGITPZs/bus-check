@@ -1,0 +1,6 @@
+{
+  "name": "กระเป๋ารถเมล์ สายสุดท้าย",
+  "description": "เกมสยองขวัญมุมมองบุคคลที่หนึ่ง 3 มิติ รับบทกระเป๋ารถเมล์ตรวจตั๋วและจับผิดความผิดปกติในรถเมล์สายสุดท้ายตอนดึก",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
