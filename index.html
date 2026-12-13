@@ -985,8 +985,8 @@
         <div class="rules-box">
           <p><strong>1. สังเกตท่าทาง</strong> — เดินตรวจตามทางเดิน จับผิดคนที่มีอาการผิดปกติ</p>
           <p><strong>2. ขอดูตั๋ว</strong> — เดินเข้าไปใกล้แล้วแตะที่ตัวผู้โดยสาร เพื่อตรวจสาย วันที่ เลขที่นั่ง และปลายทางตามสายจริง</p>
-          <p><strong>3. เจาะได้ช่วงละ 1 ครั้ง (เวลาช่วงละ 3 นาที)</strong> — เล็งจุดกลางจอแล้วกด "เจาะตั๋ว" (หรือ Space) หากเจาะผิดคนหรือหมดเวลา มันจะรู้ตัว</p>
-          <p><strong>4. ถ้าปกติทุกคน</strong> — บางช่วงอาจไม่มีคนผิดปกติเลย หากตรวจครบแล้วมั่นใจ ให้กด <strong>"ป้ายถัดไป →"</strong> เพื่อข้าม (แต่ถ้ามีตัวจริงซ่อนอยู่ จะโดนจู่โจมทันที!)</p>
+          <p><strong>3. เจาะตัวผิดปกติ (เวลาช่วงละ 3 นาที)</strong> — ในแต่ละช่วงอาจมีผู้โดยสารผิดปกติ 0, 1 หรือหลายคน (ไม่บอกจำนวน) เล็งจุดกลางจอแล้วกด "เจาะตั๋ว" (หรือ Space) หากเจาะผิดคนจะโดนจู่โจมทันที</p>
+          <p><strong>4. กด "ป้ายถัดไป →" เมื่อตรวจครบ</strong> — ช่วงจะสิ้นสุดเมื่อคุณกด "ป้ายถัดไป →" ถ้าไม่เหลือคนผิดปกติแล้วจะไปด่านถัดไป แต่ถ้ายังมีตัวจริงหลงเหลืออยู่ จะโดน jump scare ทันที!</p>
         </div>
 
         <button id="start-btn" class="primary-cta" type="button" data-start="true">
@@ -2295,6 +2295,7 @@
           state.carNumber = carNum;
           state.timeRemaining = getTimeLimitForCar(carNum);
           state.lastHeartbeatSec = 99;
+          state.stageCaught = [];
           state.busRoute = state.activeRoute.code;
           const totalStops = state.activeRoute.stops.length;
           state.stageStartIdx = Math.floor(((carNum - 1) * totalStops) / MAX_CARS);
@@ -2330,22 +2331,38 @@
           state.walkBobPhase = 0;
           state.lastFootstepPhase = 0;
 
-          // Choose anomaly & passengers (35% chance of normal-only stage)
+          // Choose 0..3 anomalies (hidden count) & passengers
           const count = getPassengerCountForCar(carNum);
           const chosenSeats = shuffleCopy(seats).slice(0, count);
-          const hasAnomaly = Math.random() >= 0.35;
-          const anomalyPassengerIdx = hasAnomaly ? Math.floor(Math.random() * count) : -1;
           const eligibleAnomalies = getEligibleAnomalies(carNum);
-          const anomalyDef = hasAnomaly ? pickRandom(eligibleAnomalies) : null;
+          const maxAllowed = Math.max(1, Math.min(3, Math.floor(count / 3)));
+          const rCount = Math.random();
+          const anomalyCount =
+            rCount < 0.25
+              ? 0
+              : rCount < 0.6
+                ? 1
+                : rCount < 0.85
+                  ? Math.min(2, maxAllowed)
+                  : maxAllowed;
 
-          state.anomalyPassengerIdx = anomalyPassengerIdx;
-          state.anomalyDef = anomalyDef;
+          const shuffledIdxs = shuffleCopy(
+            Array.from({ length: count }, function (_, idx) { return idx; })
+          );
+          const anomalyMap = {};
+          for (let a = 0; a < anomalyCount; a++) {
+            anomalyMap[shuffledIdxs[a]] = pickRandom(eligibleAnomalies);
+          }
+
+          state.anomalyPassengerIdx = anomalyCount > 0 ? shuffledIdxs[0] : -1;
+          state.anomalyDef = anomalyCount > 0 ? anomalyMap[shuffledIdxs[0]] : null;
           state.scareAttackerIdx = -1;
 
           for (let i = 0; i < count; i++) {
             const seat = chosenSeats[i];
-            const isAnom = i === anomalyPassengerIdx;
-            const anomId = isAnom ? anomalyDef.id : null;
+            const pAnomalyDef = anomalyMap[i] || null;
+            const isAnom = Boolean(pAnomalyDef);
+            const anomId = pAnomalyDef ? pAnomalyDef.id : null;
             const shirt = pickRandom(SHIRT_COLORS);
             const skin = pickRandom(SKIN_TONES);
             const hair = pickRandom(HAIR_COLORS);
@@ -2363,7 +2380,9 @@
               idx: i,
               seat: seat,
               isAnomaly: isAnom,
-              anomalyDef: isAnom ? anomalyDef : null,
+              anomalyDef: pAnomalyDef,
+              cleared: false,
+              vanishTimer: 0,
               ticket: ticket,
               mesh: meshRefs,
               seed: Math.random() * 10,
@@ -2407,93 +2426,115 @@
         // ============================================================
         function handlePunchTarget(targetIdx) {
           if (state.phase !== 'playing' || state.punchedUsed) return;
-          state.punchedUsed = true;
-          punchBtnEl.disabled = true;
-          nextStopBtnEl.disabled = true;
+          const targetP = targetIdx >= 0 ? state.passengers[targetIdx] : null;
+          if (targetP && targetP.cleared) return;
+
           closeTicketCard();
 
-          if (state.anomalyPassengerIdx >= 0 && targetIdx === state.anomalyPassengerIdx) {
-            // Correct punch!
+          if (targetP && targetP.isAnomaly && !targetP.cleared) {
+            // Correct punch! Vanish this anomaly and let player keep checking the rest
             playPunchSound(true);
-            state.vanishingIdx = targetIdx;
-            state.vanishTimer = 0.45;
-            const anomP = state.passengers[state.anomalyPassengerIdx];
-            state.history.push({
-              car: state.carNumber,
-              stopName: state.currentStop,
-              anomalyName: state.anomalyDef.name,
-              seatNum: anomP.seat.seatNum,
+            targetP.cleared = true;
+            targetP.vanishTimer = 0.45;
+            state.stageCaught.push({
+              anomalyName: targetP.anomalyDef.name,
+              seatNum: targetP.seat.seatNum,
             });
-
-            setTimeout(function () {
-              if (state.carNumber >= MAX_CARS) {
-                showVictoryScreen();
-              } else {
-                document.getElementById('cleared-stage-label').textContent =
-                  'ผ่านช่วงที่ ' + state.carNumber + '/' + MAX_CARS + ' (' + state.currentStop + ')';
-                document.getElementById('cleared-anomaly-name').textContent = state.anomalyDef.name;
-                document.getElementById('cleared-seat-info').textContent =
-                  'ผู้โดยสารที่นั่ง ' + String(anomP.seat.seatNum).padStart(2, '0');
-                setPhase('cleared');
-              }
-            }, 460);
+            showToast('เจาะตั๋วแล้ว · ตรวจคนที่เหลือหรือกด "ป้ายถัดไป →"');
           } else {
-            // Wrong passenger, normal-only stage, or missed air!
+            // Wrong passenger, normal-only stage, or missed air -> jump scare!
+            state.punchedUsed = true;
+            punchBtnEl.disabled = true;
+            nextStopBtnEl.disabled = true;
             playPunchSound(false);
-            const reason =
-              state.anomalyPassengerIdx < 0
-                ? 'ช่วงนี้ไม่มีสิ่งผิดปกติ!'
-                : targetIdx >= 0
-                  ? 'เจาะผิดคน!'
-                  : 'เจาะพลาดเป้า!';
+            const hasAnyAnomaly = state.passengers.some(function (p) {
+              return p.isAnomaly && !p.cleared;
+            });
+            const reason = !hasAnyAnomaly
+              ? 'ไม่มีสิ่งผิดปกติหลงเหลืออยู่!'
+              : targetIdx >= 0
+                ? 'เจาะผิดคน!'
+                : 'เจาะพลาดเป้า!';
             triggerScareSequence(reason, targetIdx);
           }
         }
 
         function handleNextStop() {
-          if (state.phase !== 'playing' || state.punchedUsed || state.vanishingIdx >= 0) return;
+          if (state.phase !== 'playing' || state.punchedUsed) return;
           closeTicketCard();
           closeRouteStopsOverlay();
 
-          if (state.anomalyPassengerIdx < 0) {
-            // Correct! Everyone was normal -> quietly move to next stop
+          const remainingAnomalies = state.passengers.filter(function (p) {
+            return p.isAnomaly && !p.cleared;
+          });
+
+          if (remainingAnomalies.length === 0) {
+            // Correct! All anomalies cleared (or normal-only stage) -> move to next stop
+            const summaryName =
+              state.stageCaught.length > 0
+                ? state.stageCaught
+                    .map(function (c) {
+                      return c.anomalyName + ' (เบาะ ' + String(c.seatNum).padStart(2, '0') + ')';
+                    })
+                    .join(', ')
+                : 'ปกติทั้งหมด (ข้ามป้าย)';
             state.history.push({
               car: state.carNumber,
               stopName: state.currentStop,
-              anomalyName: 'ปกติทั้งหมด (ข้ามป้าย)',
-              seatNum: 0,
+              anomalyName: summaryName,
+              seatNum: state.stageCaught.length === 1 ? state.stageCaught[0].seatNum : 0,
             });
+
             if (state.carNumber >= MAX_CARS) {
               showVictoryScreen();
             } else {
               setupCarriage(state.carNumber + 1);
               clearHeldInputs();
-              showToast('ไม่มีสิ่งผิดปกติ · เดินทางต่อป้ายถัดไป');
+              showToast('ผ่านช่วงนี้แล้ว · เดินทางต่อป้ายถัดไป');
             }
           } else {
-            // Wrong! There was an anomaly in this stage -> jump scare!
+            // Wrong! Still anomalies left in this stage -> jump scare!
             state.punchedUsed = true;
             punchBtnEl.disabled = true;
             nextStopBtnEl.disabled = true;
-            triggerScareSequence('ข้ามป้ายทั้งที่มีสิ่งผิดปกติ!');
+            triggerScareSequence(
+              'ข้ามป้ายทั้งที่ยังมีสิ่งผิดปกติ!',
+              remainingAnomalies[0].idx
+            );
           }
         }
 
         function triggerScareSequence(reasonText, fallbackIdx) {
           if (state.phase !== 'playing') return;
           closeTicketCard();
+          closeRouteStopsOverlay();
           state.scareReason = reasonText;
           state.scareElapsed = 0;
 
-          const attackerIdx =
-            state.anomalyPassengerIdx >= 0
-              ? state.anomalyPassengerIdx
-              : (typeof fallbackIdx === 'number' && fallbackIdx >= 0 ? fallbackIdx : 0);
+          const remainingAnom = state.passengers.find(function (p) {
+            return p.isAnomaly && !p.cleared;
+          });
+          let attackerIdx = 0;
+          if (
+            typeof fallbackIdx === 'number' &&
+            fallbackIdx >= 0 &&
+            state.passengers[fallbackIdx] &&
+            state.passengers[fallbackIdx].isAnomaly &&
+            !state.passengers[fallbackIdx].cleared
+          ) {
+            attackerIdx = fallbackIdx;
+          } else if (remainingAnom) {
+            attackerIdx = remainingAnom.idx;
+          } else if (typeof fallbackIdx === 'number' && fallbackIdx >= 0) {
+            attackerIdx = fallbackIdx;
+          }
           state.scareAttackerIdx = attackerIdx;
 
           // Make the attacker passenger stand up and prepare to sprint
           const anomP = state.passengers[attackerIdx];
           if (anomP) {
+            anomP.mesh.root.visible = true;
+            anomP.mesh.root.scale.set(1, 1, 1);
             anomP.mesh.root.position.y = 0;
             anomP.mesh.legsGroup.visible = false;
             anomP.mesh.standLegsGroup.visible = true;
@@ -2513,7 +2554,9 @@
         }
 
         function showGameOverScreen() {
-          const anomP = state.passengers[state.anomalyPassengerIdx];
+          const remainingAnomalies = state.passengers.filter(function (p) {
+            return p.isAnomaly && !p.cleared;
+          });
           document.getElementById('gameover-reason').textContent = state.scareReason;
           document.getElementById('gameover-progress').textContent =
             'สาย ' +
@@ -2525,14 +2568,26 @@
             ' ช่วง (' +
             state.currentStop +
             ')';
-          if (state.anomalyDef && anomP) {
-            document.getElementById('gameover-anomaly-name').textContent = state.anomalyDef.name;
+          if (remainingAnomalies.length > 0) {
+            document.getElementById('gameover-anomaly-name').textContent = remainingAnomalies
+              .map(function (p) {
+                return p.anomalyDef.name;
+              })
+              .join(' · ');
             document.getElementById('gameover-seat-info').textContent =
-              'นั่งอยู่ที่เบาะ ' + String(anomP.seat.seatNum).padStart(2, '0');
+              'เหลือตัวจริง ' +
+              remainingAnomalies.length +
+              ' คน (เบาะ ' +
+              remainingAnomalies
+                .map(function (p) {
+                  return String(p.seat.seatNum).padStart(2, '0');
+                })
+                .join(', ') +
+              ')';
           } else {
-            document.getElementById('gameover-anomaly-name').textContent = 'ผู้โดยสารทุกคนปกติ';
+            document.getElementById('gameover-anomaly-name').textContent = 'ไม่มีสิ่งผิดปกติหลงเหลือ';
             document.getElementById('gameover-seat-info').textContent =
-              'ช่วงนี้ไม่มีสิ่งผิดปกติ (ควรกดปุ่ม "ป้ายถัดไป →")';
+              'ควรกดปุ่ม "ป้ายถัดไป →" เพื่อเดินทางต่อ';
           }
           setPhase('gameover');
         }
@@ -2911,13 +2966,15 @@
             const m = p.mesh;
 
             // Vanishing fade after correct punch
-            if (state.vanishingIdx === i) {
-              state.vanishTimer = Math.max(0, state.vanishTimer - dt);
-              const s = Math.max(0.01, state.vanishTimer / 0.45);
-              m.root.scale.set(s, s, s);
-              m.root.position.y += dt * 0.6;
-              if (state.vanishTimer <= 0) {
-                m.root.visible = false;
+            if (p.cleared) {
+              if (p.vanishTimer > 0) {
+                p.vanishTimer = Math.max(0, p.vanishTimer - dt);
+                const s = Math.max(0.01, p.vanishTimer / 0.45);
+                m.root.scale.set(s, s, s);
+                m.root.position.y += dt * 0.6;
+                if (p.vanishTimer <= 0) {
+                  m.root.visible = false;
+                }
               }
               continue;
             }
@@ -3160,22 +3217,20 @@
             updatePlayer(dt);
             updatePassengers(dt);
 
-            if (state.vanishingIdx < 0) {
-              state.timeRemaining -= dt;
-              const secs = Math.max(0, Math.ceil(state.timeRemaining));
-              if (secs !== lastUiTimerInt) {
-                lastUiTimerInt = secs;
-                updateTimerHUD();
-                if (secs <= 10 && secs > 0 && secs < state.lastHeartbeatSec) {
-                  state.lastHeartbeatSec = secs;
-                  playHeartbeat();
-                }
+            state.timeRemaining -= dt;
+            const secs = Math.max(0, Math.ceil(state.timeRemaining));
+            if (secs !== lastUiTimerInt) {
+              lastUiTimerInt = secs;
+              updateTimerHUD();
+              if (secs <= 10 && secs > 0 && secs < state.lastHeartbeatSec) {
+                state.lastHeartbeatSec = secs;
+                playHeartbeat();
               }
-              if (state.timeRemaining <= 0) {
-                state.timeRemaining = 0;
-                updateTimerHUD();
-                triggerScareSequence('หมดเวลา!');
-              }
+            }
+            if (state.timeRemaining <= 0) {
+              state.timeRemaining = 0;
+              updateTimerHUD();
+              triggerScareSequence('หมดเวลา!');
             }
           } else if (state.phase === 'scare') {
             updateScare(dt);

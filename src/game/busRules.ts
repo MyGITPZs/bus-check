@@ -167,19 +167,41 @@ export function clampPlayerPosition(x: number, z: number): { x: number; z: numbe
 
 export function evaluatePunch(
   targetPassengerIdx: number | null,
-  anomalyPassengerIdx: number,
-  alreadyPunched: boolean
+  anomalyIndices: number | readonly number[],
+  clearedIndices: boolean | readonly number[]
 ): 'correct' | 'wrong' | 'miss' | 'blocked' {
-  if (alreadyPunched) return 'blocked';
+  const anomSet =
+    typeof anomalyIndices === 'number'
+      ? anomalyIndices >= 0
+        ? new Set([anomalyIndices])
+        : new Set<number>()
+      : new Set(anomalyIndices);
+
+  if (typeof clearedIndices === 'boolean') {
+    if (clearedIndices) return 'blocked';
+  } else if (targetPassengerIdx !== null && clearedIndices.includes(targetPassengerIdx)) {
+    return 'blocked';
+  }
+
   if (targetPassengerIdx === null || targetPassengerIdx < 0) return 'miss';
-  if (anomalyPassengerIdx < 0) return 'wrong';
-  return targetPassengerIdx === anomalyPassengerIdx ? 'correct' : 'wrong';
+  return anomSet.has(targetPassengerIdx) ? 'correct' : 'wrong';
 }
 
-export function evaluateNextStop(hasAnomaly: boolean): 'advance' | 'scare' {
-  return hasAnomaly ? 'scare' : 'advance';
+export function evaluateNextStop(remainingAnomalies: boolean | number): 'advance' | 'scare' {
+  if (typeof remainingAnomalies === 'boolean') {
+    return remainingAnomalies ? 'scare' : 'advance';
+  }
+  return remainingAnomalies > 0 ? 'scare' : 'advance';
 }
 
-export function shouldSpawnAnomaly(rng: () => number = Math.random): boolean {
-  return rng() >= 0.35;
+export function pickAnomalyCountForStage(
+  passengerCount: number,
+  rng: () => number = Math.random
+): number {
+  const r = rng();
+  const maxAllowed = Math.max(1, Math.min(3, Math.floor(passengerCount / 3)));
+  if (r < 0.25) return 0;
+  if (r < 0.6) return 1;
+  if (r < 0.85) return Math.min(2, maxAllowed);
+  return maxAllowed;
 }

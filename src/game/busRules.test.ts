@@ -16,7 +16,7 @@ import {
   getEligibleAnomalies,
   getPassengerCountForCar,
   getTimeLimitForCar,
-  shouldSpawnAnomaly,
+  pickAnomalyCountForStage,
 } from './busRules.ts';
 import { REAL_BUS_ROUTES, STOP_POOL } from './realBusRoutes.ts';
 
@@ -116,17 +116,21 @@ test('aisle clamping keeps player inside x ±0.55 and z ±7.3', () => {
   assert.deepEqual(clampPlayerPosition(0.1, -2.5), { x: 0.1, z: -2.5 });
 });
 
-test('punch evaluation handles correct, wrong, miss, normal-only stage, and single-bullet lock', () => {
-  assert.equal(evaluatePunch(4, 4, false), 'correct');
-  assert.equal(evaluatePunch(2, 4, false), 'wrong');
-  assert.equal(evaluatePunch(2, -1, false), 'wrong');
-  assert.equal(evaluatePunch(null, 4, false), 'miss');
-  assert.equal(evaluatePunch(4, 4, true), 'blocked');
+test('punch evaluation handles multi-anomaly, wrong, miss, normal-only stage, and cleared lock', () => {
+  assert.equal(evaluatePunch(4, [2, 4], []), 'correct');
+  assert.equal(evaluatePunch(2, [2, 4], []), 'correct');
+  assert.equal(evaluatePunch(1, [2, 4], []), 'wrong');
+  assert.equal(evaluatePunch(2, [], []), 'wrong');
+  assert.equal(evaluatePunch(null, [2, 4], []), 'miss');
+  assert.equal(evaluatePunch(4, [2, 4], [4]), 'blocked');
 });
 
-test('next stop evaluation advances on normal stage and scares when anomaly exists', () => {
-  assert.equal(evaluateNextStop(false), 'advance');
-  assert.equal(evaluateNextStop(true), 'scare');
-  assert.equal(shouldSpawnAnomaly(() => 0.1), false);
-  assert.equal(shouldSpawnAnomaly(() => 0.5), true);
+test('next stop evaluation advances only when 0 anomalies remain', () => {
+  assert.equal(evaluateNextStop(0), 'advance');
+  assert.equal(evaluateNextStop(1), 'scare');
+  assert.equal(evaluateNextStop(3), 'scare');
+  assert.equal(pickAnomalyCountForStage(9, () => 0.1), 0);
+  assert.equal(pickAnomalyCountForStage(9, () => 0.4), 1);
+  assert.equal(pickAnomalyCountForStage(9, () => 0.7), 2);
+  assert.equal(pickAnomalyCountForStage(9, () => 0.95), 3);
 });
