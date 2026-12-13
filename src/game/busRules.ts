@@ -172,5 +172,14 @@ export function evaluatePunch(
 ): 'correct' | 'wrong' | 'miss' | 'blocked' {
   if (alreadyPunched) return 'blocked';
   if (targetPassengerIdx === null || targetPassengerIdx < 0) return 'miss';
+  if (anomalyPassengerIdx < 0) return 'wrong';
   return targetPassengerIdx === anomalyPassengerIdx ? 'correct' : 'wrong';
+}
+
+export function evaluateNextStop(hasAnomaly: boolean): 'advance' | 'scare' {
+  return hasAnomaly ? 'scare' : 'advance';
+}
+
+export function shouldSpawnAnomaly(rng: () => number = Math.random): boolean {
+  return rng() >= 0.35;
 }

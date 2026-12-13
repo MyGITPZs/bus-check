@@ -414,8 +414,45 @@
         }
       }
 
-      .punch-btn {
+      .action-buttons-right {
         margin-left: auto;
+        display: flex;
+        align-items: flex-end;
+        gap: 10px;
+        pointer-events: auto;
+      }
+
+      .next-stop-btn {
+        height: 54px;
+        padding: 0 16px;
+        border-radius: 14px;
+        background: rgba(15, 23, 42, 0.9);
+        border: 2px solid rgba(134, 239, 172, 0.65);
+        color: #bbf7d0;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+        cursor: pointer;
+        pointer-events: auto;
+        white-space: nowrap;
+        transition: transform 0.1s ease, background 0.15s ease;
+      }
+
+      .next-stop-btn:hover {
+        background: rgba(20, 83, 45, 0.85);
+      }
+
+      .next-stop-btn:active {
+        transform: scale(0.95);
+      }
+
+      .next-stop-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+
+      .punch-btn {
         width: 88px;
         height: 88px;
         border-radius: 50%;
@@ -913,9 +950,14 @@
           ลากเพื่อมอง · WASD/ลูกศร เดิน · แตะผู้โดยสารดูตั๋ว · T ดูสถานีที่ผ่าน · Space/Enter เจาะตั๋ว
         </div>
 
-        <button id="punch-btn" class="punch-btn interactive" type="button" aria-label="เจาะตั๋ว">
-          <span>เจาะตั๋ว</span>
-        </button>
+        <div class="action-buttons-right">
+          <button id="next-stop-btn" class="next-stop-btn interactive" type="button" aria-label="ป้ายถัดไป">
+            <span>ป้ายถัดไป →</span>
+          </button>
+          <button id="punch-btn" class="punch-btn interactive" type="button" aria-label="เจาะตั๋ว">
+            <span>เจาะตั๋ว</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -944,6 +986,7 @@
           <p><strong>1. สังเกตท่าทาง</strong> — เดินตรวจตามทางเดิน จับผิดคนที่มีอาการผิดปกติ</p>
           <p><strong>2. ขอดูตั๋ว</strong> — เดินเข้าไปใกล้แล้วแตะที่ตัวผู้โดยสาร เพื่อตรวจสาย วันที่ เลขที่นั่ง และปลายทางตามสายจริง</p>
           <p><strong>3. เจาะได้ช่วงละ 1 ครั้ง (เวลาช่วงละ 3 นาที)</strong> — เล็งจุดกลางจอแล้วกด "เจาะตั๋ว" (หรือ Space) หากเจาะผิดคนหรือหมดเวลา มันจะรู้ตัว</p>
+          <p><strong>4. ถ้าปกติทุกคน</strong> — บางช่วงอาจไม่มีคนผิดปกติเลย หากตรวจครบแล้วมั่นใจ ให้กด <strong>"ป้ายถัดไป →"</strong> เพื่อข้าม (แต่ถ้ามีตัวจริงซ่อนอยู่ จะโดนจู่โจมทันที!)</p>
         </div>
 
         <button id="start-btn" class="primary-cta" type="button" data-start="true">
@@ -2035,6 +2078,7 @@
           passengers: [],
           anomalyPassengerIdx: -1,
           anomalyDef: null,
+          scareAttackerIdx: -1,
           history: [],
           scareElapsed: 0,
           scareReason: '',
@@ -2072,6 +2116,7 @@
         const routeStopsTitleEl = document.getElementById('route-stops-title');
         const routeStopsSubEl = document.getElementById('route-stops-sub');
         const routeStopsListEl = document.getElementById('route-stops-list');
+        const nextStopBtnEl = document.getElementById('next-stop-btn');
         const punchBtnEl = document.getElementById('punch-btn');
         const scareVignetteEl = document.getElementById('scare-vignette');
 
@@ -2285,15 +2330,17 @@
           state.walkBobPhase = 0;
           state.lastFootstepPhase = 0;
 
-          // Choose anomaly & passengers
+          // Choose anomaly & passengers (35% chance of normal-only stage)
           const count = getPassengerCountForCar(carNum);
           const chosenSeats = shuffleCopy(seats).slice(0, count);
-          const anomalyPassengerIdx = Math.floor(Math.random() * count);
+          const hasAnomaly = Math.random() >= 0.35;
+          const anomalyPassengerIdx = hasAnomaly ? Math.floor(Math.random() * count) : -1;
           const eligibleAnomalies = getEligibleAnomalies(carNum);
-          const anomalyDef = pickRandom(eligibleAnomalies);
+          const anomalyDef = hasAnomaly ? pickRandom(eligibleAnomalies) : null;
 
           state.anomalyPassengerIdx = anomalyPassengerIdx;
           state.anomalyDef = anomalyDef;
+          state.scareAttackerIdx = -1;
 
           for (let i = 0; i < count; i++) {
             const seat = chosenSeats[i];
@@ -2333,6 +2380,7 @@
           hudCarTextEl.textContent =
             'ช่วง ' + carNum + '/' + MAX_CARS + ' · ' + state.currentStop;
           punchBtnEl.disabled = false;
+          nextStopBtnEl.disabled = false;
           updateTimerHUD();
         }
 
@@ -2361,9 +2409,10 @@
           if (state.phase !== 'playing' || state.punchedUsed) return;
           state.punchedUsed = true;
           punchBtnEl.disabled = true;
+          nextStopBtnEl.disabled = true;
           closeTicketCard();
 
-          if (targetIdx === state.anomalyPassengerIdx) {
+          if (state.anomalyPassengerIdx >= 0 && targetIdx === state.anomalyPassengerIdx) {
             // Correct punch!
             playPunchSound(true);
             state.vanishingIdx = targetIdx;
@@ -2389,22 +2438,61 @@
               }
             }, 460);
           } else {
-            // Wrong passenger or missed air!
+            // Wrong passenger, normal-only stage, or missed air!
             playPunchSound(false);
             const reason =
-              targetIdx >= 0 ? 'เจาะผิดคน!' : 'เจาะพลาดเป้า!';
-            triggerScareSequence(reason);
+              state.anomalyPassengerIdx < 0
+                ? 'ช่วงนี้ไม่มีสิ่งผิดปกติ!'
+                : targetIdx >= 0
+                  ? 'เจาะผิดคน!'
+                  : 'เจาะพลาดเป้า!';
+            triggerScareSequence(reason, targetIdx);
           }
         }
 
-        function triggerScareSequence(reasonText) {
+        function handleNextStop() {
+          if (state.phase !== 'playing' || state.punchedUsed || state.vanishingIdx >= 0) return;
+          closeTicketCard();
+          closeRouteStopsOverlay();
+
+          if (state.anomalyPassengerIdx < 0) {
+            // Correct! Everyone was normal -> quietly move to next stop
+            state.history.push({
+              car: state.carNumber,
+              stopName: state.currentStop,
+              anomalyName: 'ปกติทั้งหมด (ข้ามป้าย)',
+              seatNum: 0,
+            });
+            if (state.carNumber >= MAX_CARS) {
+              showVictoryScreen();
+            } else {
+              setupCarriage(state.carNumber + 1);
+              clearHeldInputs();
+              showToast('ไม่มีสิ่งผิดปกติ · เดินทางต่อป้ายถัดไป');
+            }
+          } else {
+            // Wrong! There was an anomaly in this stage -> jump scare!
+            state.punchedUsed = true;
+            punchBtnEl.disabled = true;
+            nextStopBtnEl.disabled = true;
+            triggerScareSequence('ข้ามป้ายทั้งที่มีสิ่งผิดปกติ!');
+          }
+        }
+
+        function triggerScareSequence(reasonText, fallbackIdx) {
           if (state.phase !== 'playing') return;
           closeTicketCard();
           state.scareReason = reasonText;
           state.scareElapsed = 0;
 
-          // Make the real anomalous passenger stand up and prepare to sprint
-          const anomP = state.passengers[state.anomalyPassengerIdx];
+          const attackerIdx =
+            state.anomalyPassengerIdx >= 0
+              ? state.anomalyPassengerIdx
+              : (typeof fallbackIdx === 'number' && fallbackIdx >= 0 ? fallbackIdx : 0);
+          state.scareAttackerIdx = attackerIdx;
+
+          // Make the attacker passenger stand up and prepare to sprint
+          const anomP = state.passengers[attackerIdx];
           if (anomP) {
             anomP.mesh.root.position.y = 0;
             anomP.mesh.legsGroup.visible = false;
@@ -2437,9 +2525,15 @@
             ' ช่วง (' +
             state.currentStop +
             ')';
-          document.getElementById('gameover-anomaly-name').textContent = state.anomalyDef.name;
-          document.getElementById('gameover-seat-info').textContent =
-            'นั่งอยู่ที่เบาะ ' + String(anomP.seat.seatNum).padStart(2, '0');
+          if (state.anomalyDef && anomP) {
+            document.getElementById('gameover-anomaly-name').textContent = state.anomalyDef.name;
+            document.getElementById('gameover-seat-info').textContent =
+              'นั่งอยู่ที่เบาะ ' + String(anomP.seat.seatNum).padStart(2, '0');
+          } else {
+            document.getElementById('gameover-anomaly-name').textContent = 'ผู้โดยสารทุกคนปกติ';
+            document.getElementById('gameover-seat-info').textContent =
+              'ช่วงนี้ไม่มีสิ่งผิดปกติ (ควรกดปุ่ม "ป้ายถัดไป →")';
+          }
           setPhase('gameover');
         }
 
@@ -2458,13 +2552,15 @@
             li.className = 'history-item';
             const leftSpan = document.createElement('span');
             leftSpan.textContent =
-              'ช่วง ' +
-              item.car +
-              ': ' +
-              item.stopName +
-              ' (ที่นั่ง ' +
-              String(item.seatNum).padStart(2, '0') +
-              ')';
+              item.seatNum > 0
+                ? 'ช่วง ' +
+                  item.car +
+                  ': ' +
+                  item.stopName +
+                  ' (ที่นั่ง ' +
+                  String(item.seatNum).padStart(2, '0') +
+                  ')'
+                : 'ช่วง ' + item.car + ': ' + item.stopName;
             leftSpan.style.color = '#94a3b8';
             const rightSpan = document.createElement('span');
             rightSpan.textContent = item.anomalyName;
@@ -2700,6 +2796,12 @@
         document.getElementById('victory-replay-btn').addEventListener('click', function (e) {
           e.currentTarget.blur();
           startNewGame(true);
+        });
+
+        nextStopBtnEl.addEventListener('click', function (e) {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          handleNextStop();
         });
 
         punchBtnEl.addEventListener('click', function (e) {
@@ -2968,7 +3070,9 @@
 
         function updateScare(dt) {
           state.scareElapsed += dt;
-          const anomP = state.passengers[state.anomalyPassengerIdx];
+          const attackerIdx =
+            state.scareAttackerIdx >= 0 ? state.scareAttackerIdx : state.anomalyPassengerIdx;
+          const anomP = state.passengers[attackerIdx];
           if (anomP) {
             const m = anomP.mesh;
             _vec3A.set(state.playerX, 0.12, state.playerZ);

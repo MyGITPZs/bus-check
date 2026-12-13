@@ -9,12 +9,14 @@ import {
   TOMORROW_DATE,
   VALID_DESTINATIONS,
   clampPlayerPosition,
+  evaluateNextStop,
   evaluatePunch,
   formatTimeMMSS,
   generateTicketForPassenger,
   getEligibleAnomalies,
   getPassengerCountForCar,
   getTimeLimitForCar,
+  shouldSpawnAnomaly,
 } from './busRules.ts';
 import { REAL_BUS_ROUTES, STOP_POOL } from './realBusRoutes.ts';
 
@@ -114,9 +116,17 @@ test('aisle clamping keeps player inside x ±0.55 and z ±7.3', () => {
   assert.deepEqual(clampPlayerPosition(0.1, -2.5), { x: 0.1, z: -2.5 });
 });
 
-test('punch evaluation handles correct, wrong, miss, and single-bullet lock', () => {
+test('punch evaluation handles correct, wrong, miss, normal-only stage, and single-bullet lock', () => {
   assert.equal(evaluatePunch(4, 4, false), 'correct');
   assert.equal(evaluatePunch(2, 4, false), 'wrong');
+  assert.equal(evaluatePunch(2, -1, false), 'wrong');
   assert.equal(evaluatePunch(null, 4, false), 'miss');
   assert.equal(evaluatePunch(4, 4, true), 'blocked');
+});
+
+test('next stop evaluation advances on normal stage and scares when anomaly exists', () => {
+  assert.equal(evaluateNextStop(false), 'advance');
+  assert.equal(evaluateNextStop(true), 'scare');
+  assert.equal(shouldSpawnAnomaly(() => 0.1), false);
+  assert.equal(shouldSpawnAnomaly(() => 0.5), true);
 });
